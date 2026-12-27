@@ -3,10 +3,6 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
-    <!-- Lets the app see whether ARY's own TV app is installed -->
-    <queries>
-        <package android:name="com.release.aryzaptv" />
-    </queries>
     <application
         android:label="Sanio Drama"
         android:icon="@drawable/icon"

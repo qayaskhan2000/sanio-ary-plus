@@ -2,7 +2,6 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
 }
 // Signing details stay in keystore.properties, which is never uploaded.
 val keyProps = Properties().apply {
@@ -12,14 +11,23 @@ val keyProps = Properties().apply {
 
 android {
     namespace = "com.saniotv.pk"
-    compileSdk = 35
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
     defaultConfig {
         applicationId = "com.saniotv.aryplus"
-        minSdk = 23
+        minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "1.3"
     }
+    // tv: works on nearly every TV and most phones. phone64: newest phones that only run 64-bit apps.
+    flavorDimensions += "device"
+    productFlavors {
+        create("tv") { dimension = "device" }
+        create("phone64") { dimension = "device" }
+    }
+    packaging { jniLibs { useLegacyPackaging = true } }
     signingConfigs {
         if (keyProps.containsKey("storeFile")) {
             create("release") {
@@ -37,9 +45,12 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
 }
+val gecko = "162.0.20261218144139"
+
 dependencies {
+    "tvImplementation"("org.mozilla.geckoview:geckoview-armeabi-v7a:$gecko")
+    "phone64Implementation"("org.mozilla.geckoview:geckoview-arm64-v8a:$gecko")
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("androidx.core:core-ktx:1.15.0")
 }

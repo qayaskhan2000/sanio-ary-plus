@@ -1,11 +1,10 @@
 # Sanio Drama
 
-Small Android TV and phone app that opens the ARY Plus website (https://aryplus.tv/) full screen.
+Android TV app that opens the ARY Plus website (https://aryplus.tv/) with TV remote navigation.
 The site's own player and ads are left as they are. This is not an official ARY app.
 
-- Download: https://github.com/qayaskhan2000/sanio-ary-plus/raw/main/tv.apk
-- Main code: `app/src/main/java/com/saniotv/pk/AryPlusActivity.kt`
-- Needs Android 6 or newer
-- Build: `gradle assembleDebug` (Gradle 8.14, JDK 17 or newer, Android SDK 35)
-
-TV remote: arrows move the pointer, OK clicks, Back goes back.
+- Download: https://saniosoft.github.io/drama
+- Arrows move between tiles, OK opens, Back goes back. In full screen: OK pauses, left and right skip 10 seconds.
+- Needs Android 8 or newer. Brings its own web engine (Mozilla GeckoView, MPL 2.0).
+- Main code: `app/src/main/java/com/saniotv/pk/AryPlusActivity.kt` and `app/src/main/assets/tvnav/nav.js`
+- Build: `gradle assembleTvRelease` (Gradle 9.9, JDK 17 or newer, Android SDK 37.2)
