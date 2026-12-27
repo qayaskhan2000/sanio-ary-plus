@@ -4,12 +4,15 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.ActivityNotFoundException
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.Gravity
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -18,14 +21,19 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -49,6 +57,14 @@ class AryPlusActivity : ComponentActivity() {
 
         private const val EXTRA_URL = "ary_url"
 
+        // ARY's own TV app, as linked from the ARY Plus website.
+        private const val ARY_TV_APP = "com.release.aryzaptv"
+        private const val WEBVIEW_APP = "com.google.android.webview"
+
+        // The site's code cannot start on a web engine older than this.
+        private const val OLDEST_ENGINE = 80
+        private const val BLANK_CHECK_MS = 25_000L
+
         /** Open the home page, or pass a drama/episode page link. */
         fun open(context: Context, pageUrl: String? = null) {
             val intent = Intent(context, AryPlusActivity::class.java)
@@ -62,6 +78,10 @@ class AryPlusActivity : ComponentActivity() {
     private lateinit var progress: ProgressBar
     private lateinit var pointer: PointerView
 
+    private var helpView: View? = null
+    private var startUrl = ""
+    private val blankCheck = Runnable { checkForBlankPage() }
+
     private var fullScreenView: View? = null
     private var fullScreenCallback: WebChromeClient.CustomViewCallback? = null
 
@@ -72,7 +92,7 @@ class AryPlusActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val startUrl = intent.getStringExtra(EXTRA_URL) ?: HOME_URL
+        startUrl = intent.getStringExtra(EXTRA_URL) ?: HOME_URL
         if (!startUrl.startsWith("https://")) {
             Toast.makeText(this, "ARY Plus address is not set", Toast.LENGTH_LONG).show()
             finish()
@@ -83,21 +103,18 @@ class AryPlusActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        webView = WebView(this).apply { setBackgroundColor(Color.BLACK) }
         progress = ProgressBar(this)
         pointer = PointerView(this).apply {
             visibility = if (isTv) View.VISIBLE else View.GONE
         }
 
-        root.addView(webView, matchParent())
         root.addView(
             progress,
-            FrameLayout.LayoutParams(dp(48), dp(48), android.view.Gravity.CENTER)
+            FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER)
         )
         root.addView(pointer, FrameLayout.LayoutParams(dp(28), dp(28)))
         setContentView(root)
 
-        setUpWebView()
         setUpBack()
 
         root.post {
@@ -107,7 +124,142 @@ class AryPlusActivity : ComponentActivity() {
         }
 
         if (isTv) hideSystemBars()
+        startWeb()
+    }
+
+    /** Creates the web page view and opens ARY Plus. */
+    private fun startWeb() {
+        hideHelp()
+        try {
+            webView = WebView(this).apply { setBackgroundColor(Color.BLACK) }
+        } catch (e: Exception) {
+            // The device has no working web engine at all.
+            showHelp("This TV has no working web engine (Android System WebView).")
+            return
+        }
+        root.addView(webView, 0, matchParent())
+        setUpWebView()
+
+        val engine = engineVersion()
+        if (engine in 1 until OLDEST_ENGINE) {
+            showHelp(
+                "This TV's web engine is too old for ARY Plus. " +
+                    "It has version $engine and needs $OLDEST_ENGINE or newer."
+            )
+            return
+        }
+        progress.visibility = View.VISIBLE
         webView.loadUrl(startUrl)
+        root.postDelayed(blankCheck, BLANK_CHECK_MS)
+    }
+
+    private fun closeWeb() {
+        root.removeCallbacks(blankCheck)
+        if (::webView.isInitialized) {
+            root.removeView(webView)
+            webView.destroy()
+        }
+    }
+
+    /** Chrome version of the web engine, or 0 when unknown. */
+    private fun engineVersion(): Int =
+        Regex("Chrome/(\\d+)").find(webView.settings.userAgentString ?: "")
+            ?.groupValues?.get(1)?.toIntOrNull() ?: 0
+
+    /** After a while, asks the page whether it has drawn anything. */
+    private fun checkForBlankPage() {
+        if (isFinishing || helpView != null) return
+        val js = "(function(){var b=document.body;if(!b)return 0;" +
+            "return b.innerText.trim().length+b.querySelectorAll('img,video').length;})()"
+        webView.evaluateJavascript(js) { result ->
+            val nothing = result == null || result == "null" || result == "0"
+            if (nothing && !isFinishing && helpView == null) {
+                showHelp("ARY Plus opened but showed nothing. Check the internet, then try again.")
+            }
+        }
+    }
+
+    // ---------- Help screen, shown instead of a black screen ----------
+
+    private fun showHelp(reason: String) {
+        hideHelp()
+        root.removeCallbacks(blankCheck)
+        progress.visibility = View.GONE
+        pointer.visibility = View.GONE
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(32), dp(24), dp(32), dp(24))
+        }
+        fun text(value: String, size: Float, shade: Int) {
+            box.addView(TextView(this).apply {
+                text = value
+                textSize = size
+                setTextColor(shade)
+                gravity = Gravity.CENTER
+                setPadding(0, dp(6), 0, dp(6))
+            })
+        }
+        fun button(label: String, action: () -> Unit): Button {
+            val b = Button(this).apply {
+                text = label
+                isAllCaps = false
+                textSize = 18f
+                setOnClickListener { action() }
+            }
+            box.addView(b, LinearLayout.LayoutParams(dp(340), dp(60)).apply {
+                topMargin = dp(8)
+            })
+            return b
+        }
+
+        text("ARY Plus could not be shown", 24f, Color.WHITE)
+        text(reason, 17f, Color.LTGRAY)
+
+        val officialApp = officialAppIntent()
+        val first = if (officialApp != null) {
+            button("Open ARY's own app") { startActivity(officialApp) }
+        } else {
+            button("Get ARY's own TV app") { openStore(ARY_TV_APP) }
+        }
+        button("Update the web engine") { openStore(WEBVIEW_APP) }
+        button("Try again") {
+            closeWeb()
+            if (isTv) pointer.visibility = View.VISIBLE
+            startWeb()
+        }
+        val engine = if (::webView.isInitialized) engineVersion() else 0
+        text(
+            "Sanio Drama 1.2 | Android ${android.os.Build.VERSION.RELEASE} | Web engine $engine",
+            13f, Color.GRAY
+        )
+
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(Color.rgb(11, 11, 20))
+            isFillViewport = true
+            addView(box)
+        }
+        helpView = scroll
+        root.addView(scroll, matchParent())
+        first.requestFocus()
+    }
+
+    private fun hideHelp() {
+        helpView?.let { root.removeView(it) }
+        helpView = null
+    }
+
+    private fun officialAppIntent(): Intent? =
+        packageManager.getLeanbackLaunchIntentForPackage(ARY_TV_APP)
+            ?: packageManager.getLaunchIntentForPackage(ARY_TV_APP)
+
+    private fun openStore(app: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$app")))
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(this, "Play Store was not found on this device", Toast.LENGTH_LONG).show()
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -151,13 +303,20 @@ class AryPlusActivity : ComponentActivity() {
                 error: WebResourceError
             ) {
                 if (request.isForMainFrame) {
-                    progress.visibility = View.GONE
-                    Toast.makeText(
-                        this@AryPlusActivity,
-                        "ARY Plus could not load: ${error.description}",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    showHelp("The page could not load: ${error.description}")
                 }
+            }
+
+            // The web engine stopped, often because the TV ran out of memory.
+            override fun onRenderProcessGone(
+                view: WebView,
+                detail: RenderProcessGoneDetail
+            ): Boolean {
+                closeFullScreen()
+                closeWeb()
+                webView = WebView(this@AryPlusActivity)
+                showHelp("The web engine stopped. The TV may be low on memory.")
+                return true
             }
         }
 
@@ -197,7 +356,8 @@ class AryPlusActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
-                    fullScreenView != null -> webView.webChromeClient?.onHideCustomView()
+                    helpView != null || !::webView.isInitialized -> finish()
+                    fullScreenView != null -> closeFullScreen()
                     webView.canGoBack() -> webView.goBack()
                     else -> finish()
                 }
@@ -217,8 +377,9 @@ class AryPlusActivity : ComponentActivity() {
 
     // ---------- TV remote pointer ----------
 
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (!isTv) return super.dispatchKeyEvent(event)
+        if (!isTv || helpView != null) return super.dispatchKeyEvent(event)
 
         val down = event.action == KeyEvent.ACTION_DOWN
         // Holding an arrow makes the pointer move faster.
@@ -337,6 +498,7 @@ class AryPlusActivity : ComponentActivity() {
 
     override fun onDestroy() {
         if (::webView.isInitialized) {
+            root.removeCallbacks(blankCheck)
             closeFullScreen()
             root.removeAllViews()
             webView.destroy()
