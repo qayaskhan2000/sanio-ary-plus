@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -15,6 +16,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.core.view.WindowCompat
@@ -65,6 +67,8 @@ class AryPlusActivity : ComponentActivity() {
     private var isTv = false
     private var canGoBack = false
     private var fullScreen = false
+    private var fullScreenBacks = 0
+    private var lastBack = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -89,13 +93,39 @@ class AryPlusActivity : ComponentActivity() {
             override fun handleOnBackPressed() {
                 when {
                     helpView != null -> finish()
-                    fullScreen -> session?.exitFullScreen()
+                    fullScreen -> backInFullScreen()
                     canGoBack -> session?.goBack()
-                    else -> finish()
+                    else -> backOnFirstPage()
                 }
             }
         })
         startEngine()
+    }
+
+    /** The page closes its open menu first, then its buttons, then leaves full screen. */
+    private fun backInFullScreen() {
+        fullScreenBacks++
+        // Always a way out, even if the page does not answer.
+        if (fullScreenBacks > 4) session?.exitFullScreen() else sendBackToPage()
+    }
+
+    /** First press closes an open side menu. A second press soon after leaves the app. */
+    private fun backOnFirstPage() {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastBack < 2500) {
+            finish()
+            return
+        }
+        lastBack = now
+        sendBackToPage()
+        Toast.makeText(this, "Press Back again to exit", Toast.LENGTH_SHORT).show()
+    }
+
+    /** nav.js listens for F9 as the Back button. */
+    private fun sendBackToPage() {
+        val key = KeyEvent.KEYCODE_F9
+        page.onKeyDown(key, KeyEvent(KeyEvent.ACTION_DOWN, key))
+        page.onKeyUp(key, KeyEvent(KeyEvent.ACTION_UP, key))
     }
 
     private fun startEngine() {
@@ -168,6 +198,7 @@ class AryPlusActivity : ComponentActivity() {
         s.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
                 this@AryPlusActivity.fullScreen = fullScreen
+                fullScreenBacks = 0
                 if (fullScreen || isTv) hideSystemBars() else showSystemBars()
             }
 

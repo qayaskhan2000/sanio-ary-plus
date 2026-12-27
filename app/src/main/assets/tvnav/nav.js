@@ -8,6 +8,7 @@
   var ITEMS = 'a[href],button,[role="button"],input,select,textarea';
   // Small buttons on top of a poster, the footer and the "to top" button would only be in the way.
   var SKIP = '.main-card__action-btn,.main-card__play-icon,footer *,.back-button,[href$="#top"],[disabled],.d-none-mobile';
+  var control = null, controlUsed = 0, openers = [];
   var current = null, lastBox = null, lastUrl = '', usedRemote = false, moved = false;
 
   function style() {
@@ -20,7 +21,10 @@
   }
   function ring() {
     var r = document.getElementById('sanio-ring');
-    if (!r && document.body) { r = document.createElement('div'); r.id = 'sanio-ring'; document.body.appendChild(r); }
+    var home = document.fullscreenElement || document.body;
+    if (!home) return null;
+    if (!r) { r = document.createElement('div'); r.id = 'sanio-ring'; }
+    if (r.parentElement !== home) home.appendChild(r);
     return r;
   }
   function box(e) { return e.getBoundingClientRect(); }
@@ -66,14 +70,21 @@
     return out;
   }
 
+  var drawn = '';
   function draw() {
+    var full = !!document.fullscreenElement;
+    var target = full ? control : current;
+    var on = !!target && target.isConnected && usedRemote;
+    var b = on ? box(target) : null, pad = full ? 3 : 5;
+    var place = on ? [b.left - pad, b.top - pad, b.width + 2 * pad, b.height + 2 * pad].map(Math.round).join() + full : '';
     var r = ring();
-    if (!r) return;
-    if (!current || !current.isConnected || !usedRemote || document.fullscreenElement) { r.style.display = 'none'; return; }
-    var b = box(current);
+    if (!r || (place === drawn && r.isConnected)) return;
+    drawn = place;
+    if (!on) { r.style.display = 'none'; return; }
+    var n = place.split(',').map(parseFloat);
     r.style.display = 'block';
-    r.style.left = (b.left - 5) + 'px'; r.style.top = (b.top - 5) + 'px';
-    r.style.width = (b.width + 10) + 'px'; r.style.height = (b.height + 10) + 'px';
+    r.style.left = n[0] + 'px'; r.style.top = n[1] + 'px';
+    r.style.width = n[2] + 'px'; r.style.height = n[3] + 'px';
   }
   function show(e) {
     current = e;
@@ -84,20 +95,20 @@
       if (b.left < h.left + 4 || b.right > h.right - 4) {
         var i = Array.prototype.indexOf.call(slide.parentElement.children, slide);
         var per = Math.max(1, Math.floor(h.width / box(slide).width));
-        holder.swiper.slideTo(b.left < h.left + 4 ? i : Math.max(0, i - per + 1), 200);
+        holder.swiper.slideTo(b.left < h.left + 4 ? i : Math.max(0, i - per + 1), 0);
       }
     }
     var row = !(holder && holder.swiper) && rowOf(e);
     if (row) {
       var rb = box(row), eb = box(e);
       if (eb.left < rb.left + 8 || eb.right > rb.right - 8) {
-        row.scrollTo({ left: row.scrollLeft + eb.left - rb.left - (rb.width - eb.width) / 2, behavior: 'auto' });
+        row.scrollTo({ left: row.scrollLeft + eb.left - rb.left - (rb.width - eb.width) / 2, behavior: 'instant' });
       }
     }
     if (!e.closest('header,.modal,.offcanvas')) {
       var t = box(e);
-      window.scrollBy({ top: t.top + t.height / 2 - innerHeight / 2, behavior: 'auto' });
-    } else e.scrollIntoView({ block: 'nearest' });
+      window.scrollBy({ top: t.top + t.height / 2 - innerHeight / 2, behavior: 'instant' });
+    } else e.scrollIntoView({ block: 'nearest', behavior: 'instant' });
     if (!/^(INPUT|TEXTAREA|SELECT|VIDEO)$/.test(e.tagName)) e.focus({ preventScroll: true });
     else if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
     lastBox = box(e);
@@ -105,12 +116,12 @@
   }
 
   function overlap(a1, a2, b1, b2) { return Math.min(a2, b2) - Math.max(a1, b1); }
-  function find(dir) {
-    var a = box(current), best = null, score = Infinity;
-    var inHeader = !!current.closest('header');
+  function find(dir, from, list) {
+    var a = box(from), best = null, score = Infinity;
+    var inHeader = !!from.closest('header');
     var ax = (a.left + a.right) / 2, ay = (a.top + a.bottom) / 2;
-    items().forEach(function (e) {
-      if (e === current || current.contains(e) || e.contains(current)) return;
+    list.forEach(function (e) {
+      if (e === from || from.contains(e) || e.contains(from)) return;
       var b = box(e), bx = (b.left + b.right) / 2, by = (b.top + b.bottom) / 2, s;
       if (dir === 'ArrowLeft' || dir === 'ArrowRight') {
         var gap = dir === 'ArrowRight' ? b.left - a.right : a.left - b.right;
@@ -163,14 +174,101 @@
     if (k === 'ArrowRight' || k === 'MediaFastForward') return press('.seek-forward');
     return false;
   }
-  function wake(v) {
-    // Shows the player's own buttons for a moment.
-    var b = box(v);
-    v.parentElement.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: b.left + 40, clientY: b.top + 40 }));
+  // ---- Full screen player: its own buttons and menus, reached with the arrows ----
+  function stage() {
+    var v = player();
+    return v && (v.closest('.netflix-player') || v.parentElement);
+  }
+  function wake() {
+    // Shows the player's own buttons, the same way a moving mouse does.
+    var st = stage(); if (!st) return;
+    var b = box(st);
+    (player() || st).dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: b.left + 40 + Math.random() * 9, clientY: b.top + 40 }));
+  }
+  function menu() {
+    var st = stage(), found = null;
+    if (st) st.querySelectorAll('[class*="popover"],[class*="-menu"],[role="menu"]').forEach(function (m) {
+      if (found || !m.querySelector('button,[role="button"],[role^="menuitem"],li,a')) return;
+      var b = box(m), c = getComputedStyle(m);
+      if (b.width > 40 && b.height > 20 && c.visibility !== 'hidden' && +c.opacity > 0.1) found = m;
+    });
+    return found;
+  }
+  function controls() {
+    var m = menu(), st = stage(), out = [];
+    if (!st) return out;
+    var list = (m || st).querySelectorAll('button,[role="button"],[role^="menuitem"],a[href]' + (m ? ',li' : ''));
+    if (m && !list.length) list = st.querySelectorAll('button');
+    list.forEach(function (e) {
+      if (e.disabled || e.matches('.back-button,[aria-label="Picture in Picture"]')) return;
+      if (e.tagName === 'LI' && e.querySelector('button,a,[role]')) return;
+      if (e.closest('.ad-container')) return;
+      var b = box(e), c = getComputedStyle(e);
+      if (b.width > 12 && b.height > 12 && c.visibility !== 'hidden' && c.pointerEvents !== 'none') out.push(e);
+    });
+    return out;
+  }
+  function mark(e) {
+    control = e; controlUsed = Date.now();
+    if (e && menu()) e.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    draw();
+  }
+  // After a menu opens, changes or closes, put the frame somewhere sensible in it.
+  function settle() {
+    if (!document.fullscreenElement || !control) return;
+    var list = controls(), m = menu();
+    if (list.indexOf(control) >= 0) { draw(); return; }
+    var next = null;
+    if (m) next = list.filter(function (e) { return e.matches('.active,.selected,[aria-checked="true"],[aria-selected="true"]'); })[0] || list[0];
+    else {
+      while (openers.length && !next) { var o = openers.pop(); if (list.indexOf(o) >= 0) next = o; }
+      next = next || document.querySelector('.play-pause-btn');
+    }
+    mark(next || null);
+  }
+  function fullKey(k, repeat) {
+    wake();
+    if (!control) {
+      if (k === 'ArrowUp' || k === 'ArrowDown') {
+        openers = [];
+        mark(document.querySelector('.play-pause-btn') || controls()[0] || null);
+      } else playerKey(k);
+      return;
+    }
+    settle();
+    controlUsed = Date.now();
+    if (k === 'Enter') {
+      if (repeat || !control) return;
+      if (!menu()) openers = [control];
+      var pressed = control;
+      pressed.click();
+      [60, 250, 600].forEach(function (ms) { setTimeout(settle, ms); });
+      return;
+    }
+    if (/^Media/.test(k)) { playerKey(k); return; }
+    var next = find(k, control, controls());
+    if (next) mark(next);
+    else if (!menu() && (k === 'ArrowUp' || k === 'ArrowDown')) mark(null);   // leave the buttons
+  }
+  // BACK on the remote. The app sends it as F9 so that open menus can close first.
+  function back() {
+    if (document.fullscreenElement) {
+      if (menu() && control) {
+        var b = openers[0];
+        if (b && b.isConnected) b.click(); else document.body.click();
+        [60, 250, 600].forEach(function (ms) { setTimeout(settle, ms); });
+      } else if (control) mark(null);
+      else document.exitFullscreen();
+      return;
+    }
+    var p = openPanel();
+    var x = p && p.querySelector('.btn-close,[aria-label="Close"],.close');
+    if (x) { x.click(); current = null; }
   }
 
   window.addEventListener('keydown', function (ev) {
     var k = ev.key;
+    if (k === 'F9') { ev.preventDefault(); ev.stopImmediatePropagation(); usedRemote = true; back(); return; }
     var arrows = /^Arrow(Left|Right|Up|Down)$/.test(k);
     if (!arrows && k !== 'Enter' && !/^Media(PlayPause|Rewind|FastForward)$/.test(k)) return;
     var t = document.activeElement;
@@ -179,14 +277,14 @@
     function done() { ev.preventDefault(); ev.stopImmediatePropagation(); }
 
     var v = player();
-    if (v && document.fullscreenElement) { wake(v); playerKey(k); done(); return; }
+    if (v && document.fullscreenElement) { usedRemote = true; moved = true; fullKey(k, ev.repeat); done(); return; }
     if (/^Media/.test(k)) { if (v && playerKey(k)) done(); return; }
 
     var first = !usedRemote;
     usedRemote = true;
     done();
     if (location.href !== lastUrl) { current = null; lastBox = null; }
-    if (!ensure()) { if (arrows) window.scrollBy(0, k === 'ArrowUp' ? -250 : 250); return; }
+    if (!ensure()) { if (arrows) window.scrollBy({ top: k === 'ArrowUp' ? -250 : 250, behavior: 'instant' }); return; }
     moved = true;
     if (first && arrows) { draw(); return; }             // the first press only shows where you are
     if (k === 'Enter') {
@@ -196,10 +294,10 @@
       current.click();
       return;
     }
-    var next = find(k);
+    var next = find(k, current, items());
     if (next) show(next);
-    else if (k === 'ArrowUp') window.scrollBy(0, -250);
-    else if (k === 'ArrowDown') window.scrollBy(0, 250);
+    else if (k === 'ArrowUp') window.scrollBy({ top: -250, behavior: 'instant' });
+    else if (k === 'ArrowDown') window.scrollBy({ top: 250, behavior: 'instant' });
     setTimeout(draw, 220);
   }, true);
 
@@ -213,8 +311,14 @@
       if ((v && current !== v) || current.closest('header')) current = null;
     }
     if (usedRemote && !document.fullscreenElement) ensure();
-    draw();
+    if (document.fullscreenElement && control) {
+      wake();
+      settle();
+      if (Date.now() - controlUsed > (menu() ? 25000 : 8000)) mark(null);
+    }
   }, 350);
+  // Follows the tile on every screen refresh, so the frame never lags behind it.
+  (function follow() { if (usedRemote) draw(); requestAnimationFrame(follow); })();
   window.addEventListener('scroll', draw, true);
-  document.addEventListener('fullscreenchange', draw);
+  document.addEventListener('fullscreenchange', function () { control = null; openers = []; if (!document.fullscreenElement && player()) show(player()); draw(); });
 })();

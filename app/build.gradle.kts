@@ -18,8 +18,8 @@ android {
         applicationId = "com.saniotv.aryplus"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
     }
     // tv: works on nearly every TV and most phones. phone64: newest phones that only run 64-bit apps.
     flavorDimensions += "device"
